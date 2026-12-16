@@ -52,5 +52,5 @@ Physical target: VBDrive 03 (ST-Link 066DFF544983555067233335), selected by the 
 - FOC remained approximately 40 kHz. Changing POLY goals at nominal 1 kHz exposed a foreground throughput limit; detailed profiling adds further overhead. Sender/arrival gaps and acceptance totals are recorded separately, and universal lossless 1 kHz/jitter qualification is not claimed.
 - A separate existing newlib strtof heap-allocation failure on a long decimal Serial value was diagnosed and recorded; the numeric parser was not changed by this feature.
 - Final hardware state: ordinary Release, gear=10, kt=0.75, restored default settings and thermal thresholds, valid new-type calibration, is_on=0 and MOE=0.
-- Full report: [verification.md](../../../../var/temperature-protection-20261015/verification.md); raw host/hardware results are beside it.
+- [Full verification report](verification.md)
 - Main specs synchronized on 2026-10-15: all four delta capabilities verified, 50 register rows present, and all eight main specs passed strict validation. All 27 tasks are complete.
