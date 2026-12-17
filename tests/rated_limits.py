@@ -34,9 +34,9 @@ struct BLDCController:AbstractMotor {
  bool is_stalling=false;float shaft_velocity=0;
  void detect_stall(double);void quit_stall();
 '''
-code+=bldc[bldc.index('    FORCE_INLINE bool is_symmetric_limit_set'):bldc.index('    FORCE_INLINE float get_direction_multiplier')]
+code+=bldc[bldc.index('FORCE_INLINE bool is_symmetric_limit_set'):bldc.index('FORCE_INLINE float get_direction_multiplier')]
 code+=function(bldc,'void set_torque_const(')+'\n'
-code+=function(bldc,'virtual bool check_runtime_config(')+'\n'+function(bldc,'virtual HAL_StatusTypeDef apply_runtime_config()')+'\n};\n'
+code+=function(bldc,'bool check_runtime_config(')+'\n'+function(bldc,'HAL_StatusTypeDef apply_runtime_config()')+'\n};\n'
 code+=function(impl,'void BLDCController::detect_stall(')+'\n'+function(impl,'void BLDCController::quit_stall()')
 code+='''
 int main(){

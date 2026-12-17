@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Numerical host checks of the actual Servo calculation and command setters; no hardware."""
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = ROOT / "Drivers/libvoltbro/voltbro/motors/bldc"
 bldc = (BASE / "bldc.h").read_text()
-foc = (BASE / "foc/foc.hpp").read_text()
+foc = re.sub(r"bool\s+set_servo_command", "bool set_servo_command", (BASE / "foc/foc.hpp").read_text())
 implementation = (BASE / "foc/foc.cpp").read_text()
 
 
@@ -66,7 +67,7 @@ struct BLDCController {
     SetPointType point_type=SetPointType::VOLTAGE;
     float target=0, shaft_angle=0, shaft_velocity=0, shaft_torque=0;
 '''
-source += bldc[bldc.index("    FORCE_INLINE bool is_symmetric_limit_set"):bldc.index("    DriveInfo drive_info;")]
+source += bldc[bldc.index("FORCE_INLINE bool is_symmetric_limit_set"):bldc.index("    DriveInfo drive_info;")]
 for name in ("virtual void reset_control()", "void set_point(",
              "FORCE_INLINE virtual bool set_angle_point", "FORCE_INLINE virtual bool set_velocity_point",
              "FORCE_INLINE virtual bool set_torque_point", "FORCE_INLINE virtual bool set_voltage_point",

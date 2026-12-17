@@ -112,13 +112,14 @@ cal = r'''
 #include <cstring>
 #include <memory>
 #include <optional>
+#include <span>
 #include <tuple>
 #include <voltbro/math/consts.h>
 using encoder_data=uint16_t;
 using float32_t=float;
 constexpr size_t CALIBRATION_BUFF_SIZE=2048;
-using __non_const_calib_array_t=std::array<int,CALIBRATION_BUFF_SIZE>;
-using calibration_array_t=const __non_const_calib_array_t;
+using mutable_calibration_array_t=std::array<int,CALIBRATION_BUFF_SIZE>;
+using calibration_array_t=const mutable_calibration_array_t;
 __CALIBRATION_RECORD__
 struct arm_fir_instance_f32 {};
 void arm_fir_init_f32(arm_fir_instance_f32*,int,float*,float*,int){}
@@ -151,8 +152,13 @@ bool check(){
 ''' + circular + body + r'''
 int main(){
  static_assert(CalibrationData::TYPE_ID==0x89ABCDF0);
+ static_assert(sizeof(CalibrationData)==8204 && offsetof(CalibrationData,calibration_array)==12);
  CalibrationData record;record.reset();assert(!record.was_calibrated && record.type_id==0x89ABCDF0);
  alignas(16) std::array<std::byte,16384> buffer;
+ FOC invalid;
+ assert(!invalid.calibrate(record,nullptr,0,progress,check));
+ assert(!invalid.calibrate(record,buffer.data()+1,sizeof(mutable_calibration_array_t),progress,check));
+ assert(done==0 && now==0);
  for(stop_at=0;stop_at<=11;++stop_at){
   FOC m;CalibrationData data;
   now=last_check=max_spacing=done=writes_after_trip=0;tripped=false;
@@ -162,11 +168,15 @@ int main(){
   if(!success)assert(!m.on && done==stop_at);
   else assert(done==10);
  }
+ // More than 28 samples, with the documented minimum scratch size at an unaligned address.
+ FOC motor;motor.drive_info.common.ppairs=16;done=0;
+ assert(motor.calibrate(record,buffer.data()+1,(CALIBRATION_BUFF_SIZE+1)*sizeof(int),progress,check));
+ assert(done==10);
 }
 '''
 
 foc=(LIB/'voltbro/motors/bldc/foc/foc.hpp').read_text()
-record=function(foc,'struct __attribute__((packed)) CalibrationData')+';'
+record=function(foc,'struct CalibrationData')+';'
 cal=cal.replace('__CALIBRATION_RECORD__','#define USE_CALIBRATION_ARRAY\n'+record)
 
 heartbeat_source=(ROOT/'App/communications/cyphal/setup.hpp').read_text()

@@ -6,6 +6,7 @@ the firmware so these tests exercise its implementation, not a Python model.
 Requires a C++20 compiler and C/DSDL headers from a configured Release build.
 """
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import os
@@ -165,6 +166,7 @@ def extract_function(text, signature):
     return text[start:end]
 
 foc_header=(ROOT/'Drivers/libvoltbro/voltbro/motors/bldc/foc/foc.hpp').read_text()
+foc_header=re.sub(r'bool\s+set_servo_command', 'bool set_servo_command', foc_header)
 methods='\n'.join(extract_function(foc_header, sig) for sig in
                   ('TrajectoryState servo_initial_state(', 'void reset_servo_input()', 'bool set_servo_input_config(', 'bool set_servo_command('))
 STUB=STUB.replace('__PRODUCTION_BUS_CURRENT_GETTER__', extract_function(foc_header, 'float get_bus_current() const'))
