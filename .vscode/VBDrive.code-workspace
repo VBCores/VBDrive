@@ -8,6 +8,9 @@
 		},
 		{
 			"path": "../../../../Tools/MCPs/hantek-dso2000-mcp"
+		},
+		{
+			"path": "../../vblink"
 		}
 	],
 	"settings": {

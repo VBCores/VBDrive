@@ -6,6 +6,7 @@ required. They do not establish physical motor behavior or MCU timing.
 
 | Command | Coverage |
 | --- | --- |
+| `python3 tests/driver_boundaries.py` | Encoder wrap, Hall events, step timer limits, six-step PWM and servo/ESC commands with HAL doubles in normal and DEBUG builds. |
 | `python3 tests/temperature_conversion.py` | Factory temperature conversion, invalid ADC endpoints/reference/calibration and uninitialized data. |
 | `python3 tests/thermal_protection.py` | Production bridge gate, all calibration cancellation boundaries and Heartbeat fields with hardware doubles. |
 | `python3 tests/bus_current.py` | Applied PWM power estimate, saturation, sampled-interval alignment, signed filtering, consumption/regeneration, zero bus and OFF/bootstrap. |

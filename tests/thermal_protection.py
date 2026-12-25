@@ -101,6 +101,9 @@ int main() {
 
 calibration = (LIB / 'voltbro/motors/bldc/foc/calibration.cpp').read_text()
 body = function(calibration, 'bool FOC::calibrate(')
+# Observe the local diagnostic without adding a test hook to the firmware.
+body = body.replace('for (auto sample : verification_samples) {',
+                    'measured_discrepancy = processing_stats.average_electric_discrepancy; for (auto sample : verification_samples) {')
 circular = calibration[calibration.index('template <class Container'):calibration.index('// NOTE: caller')]
 cal = r'''
 #include <algorithm>
@@ -122,10 +125,12 @@ using mutable_calibration_array_t=std::array<int,CALIBRATION_BUFF_SIZE>;
 using calibration_array_t=const mutable_calibration_array_t;
 __CALIBRATION_RECORD__
 struct arm_fir_instance_f32 {};
-void arm_fir_init_f32(arm_fir_instance_f32*,int,float*,float*,int){}
+void arm_fir_init_f32(arm_fir_instance_f32*,int,const float*,float*,int){}
 void arm_fir_f32(arm_fir_instance_f32*,float* in,float* out,int n){std::copy_n(in,n,out);}
 unsigned now=0,last_check=0,max_spacing=0,done=0,stop_at=0,writes_after_trip=0;
 bool tripped=false;
+float measured_discrepancy=NAN;
+bool inject_offsets=false;
 void HAL_Delay(uint32_t t){assert(t<=10);now+=t;}
 void Error_Handler(){assert(false);}
 struct FOC {
@@ -139,6 +144,11 @@ struct FOC {
  void update_angle(){
   float turns=angle/(TWO_PI*drive_info.common.ppairs);
   encoder.value=(static_cast<int>(std::round(turns*encoder.CPR))%encoder.CPR+encoder.CPR)%encoder.CPR;
+  if(inject_offsets) {
+   // The two sweeps of the first pass see +2 counts, the verification sweeps +5 and +6.
+   if(done==2 || done==3) encoder.value+=2;
+   if(done==5 || done==6) encoder.value+=done;
+  }
   raw_rotor_angle=encoder.value;
  }
  bool calibrate(CalibrationData&,std::byte*,size_t,void (*)(int,int),bool (*)());
@@ -169,9 +179,10 @@ int main(){
   else assert(done==10);
  }
  // More than 28 samples, with the documented minimum scratch size at an unaligned address.
- FOC motor;motor.drive_info.common.ppairs=16;done=0;
+ FOC motor;motor.drive_info.common.ppairs=16;done=0;inject_offsets=true;
  assert(motor.calibrate(record,buffer.data()+1,(CALIBRATION_BUFF_SIZE+1)*sizeof(int),progress,check));
  assert(done==10);
+ assert(record.meas_elec_offset==2 && measured_discrepancy==3.5f);
 }
 '''
 
