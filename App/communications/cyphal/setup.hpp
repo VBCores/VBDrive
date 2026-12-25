@@ -14,6 +14,7 @@
 #include <uavcan/node/Mode_1_0.hpp>
 
 inline constexpr size_t CYPHAL_QUEUE_SIZE = 50;
+inline constexpr size_t CYPHAL_EXT_FILTER_COUNT = 5;
 inline constexpr size_t SHARED_BUFFER_SIZE = std::max(
     (CALIBRATION_BUFF_SIZE + 1) * sizeof(int),
     static_cast<size_t>(CYPHAL_QUEUE_SIZE * sizeof(CanardTxQueueItem) * QUEUE_SIZE_MULT));
@@ -80,7 +81,7 @@ void configure_fdcan(FDCAN_HandleTypeDef* hfdcan) {
     hfdcan->Init.DataTimeSeg1 = 5;
     hfdcan->Init.DataTimeSeg2 = 4;
     hfdcan->Init.StdFiltersNbr = 0;
-    hfdcan->Init.ExtFiltersNbr = 4;
+    hfdcan->Init.ExtFiltersNbr = CYPHAL_EXT_FILTER_COUNT;
     hfdcan->Init.TxFifoQueueMode = FDCAN_TX_FIFO_OPERATION;
 
     hfdcan->Init.NominalPrescaler = voltbro_can_nominal_prescaler(get_app_manager().get_committed_config().base.fdcan_nominal_baud);

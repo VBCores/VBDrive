@@ -15,7 +15,7 @@ required. They do not establish physical motor behavior or MCU timing.
 | `python3 tests/rated_limits.py` | Production BLDC rating priority, effective current/torque limits, larger stored user limits, target validation and stall entry/exit. |
 | `python3 tests/parameter_interfaces.py` | Production configuration, Serial controller and Cyphal register adapter: 50 registers, defaults, staging, persistence, shared command dispatch and FIFO framing. |
 | `python3 tests/refactor_contracts.py` | Shared C/C++ configuration ABI, storage addresses, independent schema validation, staging, VBBoot baud/config loading, profiling counters and README defaults. |
-| `python3 tests/mit_control.py` | Supported 20/28-byte MIT payloads and State serialization across CAN MTUs. |
+| `python3 tests/mit_control.py` | Supported 20/28-byte MIT payloads, State serialization across CAN MTUs and mixed group dispatch by node ID. |
 | `python3 tests/kalman_filter.py` | Observer initialization, instance isolation, wrap/tracking and shaft angle from the encoder before filtering. |
 | `python3 tests/cyphal_tx.py` | Bounded/full servicing, TX expiry, busy hardware FIFO and RX overwrite wrap. |
 | `python3 tests/control_counters.py` | Production counters-only recording, accepted/rejected totals, one-second timestamps and ring wrap. |

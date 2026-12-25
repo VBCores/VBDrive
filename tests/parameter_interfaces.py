@@ -793,7 +793,7 @@ int main() {
 with tempfile.TemporaryDirectory(prefix="vbdrive-interfaces-") as temp:
     tmp = Path(temp)
     for header in ("main.h", "stm32g4xx_hal.h", "stm32g4xx.h", "usart.h",
-                   "voltbro/eeprom/eeprom.hpp", "voltbro/motors/bldc/vbdrive/vbdrive.hpp",
+                   "voltbro/storage/eeprom.hpp", "voltbro/motors/bldc/vbdrive/vbdrive.hpp",
                    "voltbro/motors/bldc/foc/foc.hpp", "nanoprintf.h"):
         dest = tmp / header
         dest.parent.mkdir(parents=True, exist_ok=True)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Host smoke of actual FOC handler, generated serializers and libcanard framing.
 
-Run after building RelWithDebInfo. No hardware access or motion.
+Run after building Release. No hardware access or motion.
 """
 from pathlib import Path
 import subprocess
@@ -11,8 +11,9 @@ root = Path(__file__).resolve().parents[1]
 app = (root / 'App/communications/cyphal/interface.hpp').read_text()
 state = (root / 'App/state_manager/state_manager.cpp').read_text()
 shared = state[state.index('bool apply_mit_command('):state.index('void reboot_to_bootloader_if_requested')]
-handler = shared + app[app.index('class FOCCommandSub:'):app.index('class ServoSub:')]
-servo_handler = app[app.index('class ServoSub:'):app.index('// NOTE: underlying CanardRxSubscriptions')]
+handlers = app[app.index('static constexpr CanardPortID GROUP_COMMAND_PORT'):
+               app.index('static constexpr CanardPortID FOC_COMMAND_PORT')]
+handlers += app[app.index('static void handle_motor_command('):app.index('// NOTE: underlying CanardRxSubscriptions')]
 source = r'''
 #include <cassert>
 #include <cstdlib>
@@ -28,8 +29,16 @@ source = r'''
 #include <voltbro/foc/State_1_0.h>
 #include <voltbro/foc/state_simple_1_0.h>
 #include <voltbro/foc/Servo_1_0.h>
+#include <voltbro/foc/group_command_1_0.h>
 #include <voltbro/foc/specific_control_1_0.h>
 using InterfacePtr = int;
+struct TransferListener {
+    virtual void accept(CanardRxTransfer*) = 0;
+};
+struct CyphalInterface {
+    template<typename T>
+    void subscribe(CanardPortID, CanardTransferKind, CanardRxSubscription*) {}
+};
 template<class T> struct AbstractSubscription {
     AbstractSubscription(int, CanardPortID) {}
     virtual void handler(const T&, CanardRxTransfer*) = 0;
@@ -44,27 +53,30 @@ struct Motor {
     bool valid=true;
     int servo_type=-1;
     float servo_value=0;
+    int servo_index=-1;
     bool set_velocity_point(float v) {servo_type=0; servo_value=v; return valid;}
     bool set_torque_point(float v) {servo_type=1; servo_value=v; return valid;}
     bool set_angle_point(float v) {servo_type=2; servo_value=v; return valid;}
     bool set_voltage_point(float v) {servo_type=3; servo_value=v; return valid;}
     bool set_foc_point(FOCTarget t) {target=t; ++targets; return valid;}
-    bool set_servo_command(uint8_t type,float value,bool,uint8_t) {
+    bool set_servo_command(uint8_t type,float value,bool indexed,uint8_t index) {
         if (!valid || type>6) return false;
-        servo_type=type; servo_value=value; return true;
+        servo_type=type; servo_value=value; servo_index=indexed ? index : -1; return true;
     }
     void set_current_regulator_params(float p,float i) {kp=p; ki=i; ++gains;}
 } device;
 Motor* motor=&device;
 Motor* get_motor() {return motor;}
 bool app_running=true;
-struct AppManager {bool is_app_running(){return app_running;}} manager;
+struct AppManager {
+    bool is_app_running(){return app_running;}
+} manager;
 auto& get_app_manager(){return manager;}
 int errors=0;
 void record_invalid_command() {++errors;}
-'''+handler+servo_handler+r'''
+'''+shared+handlers+r'''
 int main() {
-    ServoSub servo_sub(0,3418);
+    MotorCommandSub<voltbro_foc_Servo_1_0> servo_sub(0,3418);
     app_running=false;assert(!apply_servo_command(0,0,false,0) && !apply_mit_command({}));
     app_running=true;
     for (uint8_t type : {0,1,2,3,4,5,6,255}) {
@@ -94,7 +106,7 @@ int main() {
     servo_sub.handler({},nullptr); assert(errors==1);
     static_assert(voltbro_foc_command_1_0_EXTENT_BYTES_==28);
     static_assert(voltbro_foc_MIT_1_0_SERIALIZATION_BUFFER_SIZE_BYTES_==20);
-    FOCCommandSub sub(0,2118);
+    MotorCommandSub<voltbro_foc_MIT_1_0> sub(0,2118);
     for (size_t mtu : {8,12,16,20,24,32,48,64}) {
         // New publisher -> old subscriber: retain the four-field prefix.
         voltbro_foc_State_1_0 state{};
@@ -200,6 +212,54 @@ int main() {
     sub.handler({},nullptr);
     assert(errors==1 && device.gains==0);
     puts("PASS: MIT/legacy wire prefix, Classic CAN and CAN FD, legacy tail ignored, invalid target counted");
+
+    CyphalInterface interface;
+    GroupCommandSub group_sub(interface,11);
+    voltbro_foc_group_command_1_0 group{};
+    group.commands.count=2;
+    auto& mit=group.commands.elements[0];
+    mit.id.value=8;
+    voltbro_foc_motor_command_1_0_select_mit_(&mit.command);
+    mit.command.mit.vel.radian_per_second=.3f;
+    auto& servo=group.commands.elements[1];
+    servo.id.value=11;
+    voltbro_foc_motor_command_1_0_select_servo_(&servo.command);
+    servo.command.servo.set_point_value=.4f;
+    servo.command.servo.command_idx.count=1;
+    servo.command.servo.command_idx.elements[0]=255;
+    uint8_t payload[voltbro_foc_group_command_1_0_SERIALIZATION_BUFFER_SIZE_BYTES_]{};
+    auto send_group=[&](size_t truncate=0) {
+        size_t size=sizeof(payload);
+        assert(voltbro_foc_group_command_1_0_serialize_(&group,payload,&size)==0);
+        CanardRxTransfer transfer{};
+        transfer.payload=payload;
+        transfer.payload_size=size-truncate;
+        group_sub.accept(&transfer);
+    };
+    device=Motor{}; errors=0;
+    send_group();
+    assert(device.targets==0 && device.servo_type==0 && device.servo_value==.4f);
+    assert(device.servo_index==255 && errors==0);
+    device=Motor{};
+    send_group(1);
+    assert(device.servo_type==-1 && device.targets==0 && errors==1);
+    payload[3]=2;  // Out-of-range tag on the first command.
+    CanardRxTransfer malformed{};
+    malformed.payload=payload;
+    malformed.payload_size=sizeof(payload);
+    group_sub.accept(&malformed);
+    assert(device.servo_type==-1 && device.targets==0 && errors==2);
+
+    mit.id.value=11;
+    send_group();
+    assert(device.servo_type==-1 && device.targets==0 && errors==3);
+    servo.id.value=12;
+    send_group();
+    assert(device.servo_type==-1 && device.targets==1 && device.target.velocity==.3f && errors==3);
+    mit.id.value=8;
+    send_group();
+    assert(device.servo_type==-1 && device.targets==1 && errors==3);
+    puts("PASS: mixed group routing, optional Servo index, duplicate IDs, truncated and invalid union payloads");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='vbdrive-mit-') as directory:
@@ -209,6 +269,6 @@ with tempfile.TemporaryDirectory(prefix='vbdrive-mit-') as directory:
     subprocess.run(['cc', '-std=c11', '-I'+str(lib/'libcanard'), '-c',
                     str(lib/'libcanard/canard.c'), '-o', str(tmp/'canard.o')], check=True)
     subprocess.run(['c++', '-std=c++20', '-I'+str(lib),
-                    '-I'+str(root/'build/RelWithDebInfo/cyphal_types/c'),
+                    '-I'+str(root/'build/Release/cyphal_types/c'),
                     str(tmp/'test.cpp'), str(tmp/'canard.o'), '-o', str(tmp/'test')], check=True)
     subprocess.run([str(tmp/'test')], check=True)

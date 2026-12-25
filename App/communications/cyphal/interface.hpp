@@ -19,6 +19,7 @@
 #include <uavcan/si/unit/voltage/Scalar_1_0.hpp>
 #include <voltbro/foc/MIT_1_0.hpp>
 #include <voltbro/foc/Servo_1_0.hpp>
+#include <voltbro/foc/group_command_1_0.hpp>
 #include <voltbro/foc/State_1_0.hpp>
 
 
@@ -26,6 +27,7 @@ extern FDCAN_HandleTypeDef hfdcan1;
 extern VBInverter motor_inverter;
 std::shared_ptr<CyphalInterface> get_interface();
 
+static constexpr CanardPortID GROUP_COMMAND_PORT = 2106;
 static constexpr CanardPortID FOC_COMMAND_PORT = 2107;
 static constexpr CanardPortID FOC_STATE_PORT = 3811;
 static constexpr CanardPortID SERVO_PORT = 3407;
@@ -53,39 +55,85 @@ void in_loop_reporting(millis current_t) {
     }
 }
 
-class FOCCommandSub: public AbstractSubscription<voltbro_foc_MIT_1_0> {
+[[gnu::noinline, gnu::optimize("Os")]]
+static void handle_motor_command(const voltbro_foc_MIT_1_0& msg) {
+    VBDRIVE_PROFILE_HANDLER(mit_handler_timing);
+    const bool is_valid = apply_mit_command(FOCTarget {
+        .torque = msg._torq.newton_meter,
+        .angle = msg.pos.radian,
+        .velocity = msg.vel.radian_per_second,
+        .angle_kp = msg.pos_gain.value,
+        .velocity_kp = msg.vel_gain.value
+    });
+    VBDRIVE_PROFILE_RESULT(mit, is_valid)
+    if (!is_valid) {
+        record_invalid_command();
+    }
+}
+
+[[gnu::noinline, gnu::optimize("Os")]]
+static void handle_motor_command(const voltbro_foc_Servo_1_0& msg) {
+    VBDRIVE_PROFILE_HANDLER(servo_handler_timing);
+    if (!apply_servo_command(msg.control_type, msg.set_point_value, msg.command_idx.count != 0,
+                             msg.command_idx.count ? msg.command_idx.elements[0] : 0)) {
+        record_invalid_command();
+    }
+}
+
+template<typename Command>
+class MotorCommandSub: public AbstractSubscription<Command> {
 public:
-    FOCCommandSub(InterfacePtr interface, CanardPortID port_id): AbstractSubscription<voltbro_foc_MIT_1_0>(interface, port_id) {};
-    void handler(const voltbro_foc_MIT_1_0& msg, CanardRxTransfer*) override {
-        VBDRIVE_PROFILE_HANDLER(mit_handler_timing);
-        bool is_valid = apply_mit_command(FOCTarget {
-            .torque = msg._torq.newton_meter,
-            .angle = msg.pos.radian,
-            .velocity = msg.vel.radian_per_second,
-            .angle_kp = msg.pos_gain.value,
-            .velocity_kp = msg.vel_gain.value
-        });
-        VBDRIVE_PROFILE_RESULT(mit, is_valid)
-        if (!is_valid) {
-            record_invalid_command();
-        }
+    using AbstractSubscription<Command>::AbstractSubscription;
+    void handler(const Command& msg, CanardRxTransfer*) override {
+        handle_motor_command(msg);
     }
 };
 
-class ServoSub: public AbstractSubscription<voltbro_foc_Servo_1_0> {
+class GroupCommandSub: public TransferListener {
+    CanardRxSubscription subscription{};
+    const CanardNodeID node_id;
+
 public:
-    ServoSub(InterfacePtr interface, CanardPortID port_id): AbstractSubscription<voltbro_foc_Servo_1_0>(interface, port_id) {};
-    #pragma GCC diagnostic push
-    #pragma GCC diagnostic ignored "-Wunused-parameter"
-    // NOTE: transfer parameter required by the interface, but not used in this implementation
-    void handler(const voltbro_foc_Servo_1_0& msg, CanardRxTransfer* _) override {
-    #pragma GCC diagnostic pop
-        VBDRIVE_PROFILE_HANDLER(servo_handler_timing);
-        const bool is_valid = apply_servo_command(msg.control_type, msg.set_point_value,
-                                                  msg.command_idx.count != 0,
-                                                  msg.command_idx.count ? msg.command_idx.elements[0] : 0);
-        if (!is_valid) {
+    GroupCommandSub(CyphalInterface& interface, CanardNodeID node_id): node_id(node_id) {
+        subscription.user_reference = static_cast<TransferListener*>(this);
+        interface.subscribe<voltbro_foc_group_command_1_0>(
+            GROUP_COMMAND_PORT, CanardTransferKindMessage, &subscription);
+    }
+
+    [[gnu::optimize("Os")]]
+    void accept(CanardRxTransfer* transfer) override {
+        voltbro_foc_group_command_1_0 msg{};
+        size_t size = transfer->payload_size;
+        if (voltbro_foc_group_command_1_0_deserialize_(
+                &msg, static_cast<const uint8_t*>(transfer->payload), &size) < 0) {
             record_invalid_command();
+            return;
+        }
+        const voltbro_foc_motor_command_1_0* command = nullptr;
+        size_t required_size = 1; // Array length prefix.
+        for (size_t i = 0; i < msg.commands.count; ++i) {
+            const auto& entry = msg.commands.elements[i];
+            // Count bytes required on the wire, including a node ID and union tag per entry.
+            required_size += uavcan_node_ID_1_0_SERIALIZATION_BUFFER_SIZE_BYTES_ + 1U;
+            required_size += voltbro_foc_motor_command_1_0_is_mit_(&entry.command)
+                ? voltbro_foc_MIT_1_0_SERIALIZATION_BUFFER_SIZE_BYTES_
+                : voltbro_foc_Servo_1_0_SERIALIZATION_BUFFER_SIZE_BYTES_ - 1U + entry.command.servo.command_idx.count;
+            if (entry.id.value == node_id) {
+                if (command) {
+                    record_invalid_command();
+                    return;
+                }
+                command = &entry.command;
+            }
+        }
+        if (required_size > transfer->payload_size) {
+            record_invalid_command();
+        } else if (command) {
+            if (voltbro_foc_motor_command_1_0_is_mit_(command)) {
+                handle_motor_command(command->mit);
+            } else {
+                handle_motor_command(command->servo);
+            }
         }
     }
 };
@@ -93,9 +141,10 @@ public:
 // NOTE: underlying CanardRxSubscriptions are HUGE - 552 bytes each. C++ wrapper size is negligible in comparison
 ReservedObject<NodeInfoReader> node_info_reader;
 ReservedObject<RegistersHandler<PARAMETER_CATALOG.size(), StaticRegisters<PARAMETER_CATALOG.size()>>> registers_handler;
-ReservedObject<FOCCommandSub> foc_command_sub;
-ReservedObject<ServoSub> servo_sub;
+ReservedObject<MotorCommandSub<voltbro_foc_MIT_1_0>> foc_command_sub;
+ReservedObject<MotorCommandSub<voltbro_foc_Servo_1_0>> servo_sub;
 
+[[gnu::optimize("Os")]]
 static void handle_parameter_register(
     size_t index,
     const uavcan_register_Value_1_0& v_in,
@@ -187,16 +236,17 @@ static void handle_parameter_register(
     }
 }
 
+[[gnu::optimize("Os")]]
 void setup_subscriptions() {
     auto cyphal_interface = get_interface();
 
-    HAL_FDCAN_ConfigGlobalFilter(
+    HAL_IMPORTANT(HAL_FDCAN_ConfigGlobalFilter(
         &hfdcan1,
         FDCAN_REJECT,
         FDCAN_REJECT,
         FDCAN_REJECT_REMOTE,
         FDCAN_REJECT_REMOTE
-    );
+    ))
 
     const auto node_id = get_app_manager().get_node_id();
     registers_handler.create(
@@ -215,28 +265,17 @@ void setup_subscriptions() {
 
     servo_sub.create(cyphal_interface, SERVO_PORT + node_id);
     foc_command_sub.create(cyphal_interface, FOC_COMMAND_PORT + node_id);
+    static GroupCommandSub group_command_sub(*cyphal_interface, node_id);
 
-    HAL_IMPORTANT(apply_filter(
-        0,
-        &hfdcan1,
-        foc_command_sub->make_filter(node_id)
-    ))
-
-    HAL_IMPORTANT(apply_filter(
-        1,
-        &hfdcan1,
-        registers_handler->make_filter(node_id)
-    ))
-
-    HAL_IMPORTANT(apply_filter(
-        2,
-        &hfdcan1,
-        node_info_reader->make_filter(node_id)
-    ))
-
-    HAL_IMPORTANT(apply_filter(
-        3,
-        &hfdcan1,
-        servo_sub->make_filter(node_id)
-    ))
+    const CanardFilter filters[] = {
+        foc_command_sub->make_filter(node_id),
+        registers_handler->make_filter(node_id),
+        node_info_reader->make_filter(node_id),
+        servo_sub->make_filter(node_id),
+        canardMakeFilterForSubject(GROUP_COMMAND_PORT)
+    };
+    static_assert(std::size(filters) == CYPHAL_EXT_FILTER_COUNT);
+    for (size_t i = 0; i < std::size(filters); ++i) {
+        HAL_IMPORTANT(apply_filter(i, &hfdcan1, filters[i]))
+    }
 }

@@ -3,7 +3,7 @@
 #include "profiling.hpp"
 #include "communications/serial/interface.hpp"
 #include <voltbro/motors/bldc/vbdrive/vbdrive.hpp>
-#include <voltbro/eeprom/eeprom.hpp>
+#include <voltbro/storage/eeprom.hpp>
 
 DriveStateController::DriveStateController(EEPROM& eeprom) : configs(eeprom, BASE_CONFIG_DEFAULTS, CONFIG_PLACEMENT) {}
 

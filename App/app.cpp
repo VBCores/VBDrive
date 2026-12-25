@@ -23,7 +23,7 @@
 #include "spi.h"
 #include "cordic.h"
 #include <voltbro/devices/stspin32g4.hpp>
-#include <voltbro/eeprom/eeprom.hpp>
+#include <voltbro/storage/eeprom.hpp>
 #include <voltbro/encoders/ASxxxx/AS5047P.hpp>
 #include <voltbro/motors/bldc/vbdrive/vbdrive.hpp>
 #include <voltbro/utils.hpp>
